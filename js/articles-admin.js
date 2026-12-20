@@ -7,15 +7,27 @@
   const params = new URLSearchParams(window.location.search);
   if (params.get("admin") !== "1") return;
 
-  const repository = {
-    owner: "mabualsaud",
-    name: "my-official-website",
-  };
+  const repositories = [
+    {
+      owner: "mabualsaud",
+      name: "my-official-website",
+      scriptPath: "js/articles.js",
+    },
+    {
+      owner: "mabualsaud",
+      name: "Mai-Abu-Al-Saud-Professional-Digital-Channel-",
+      scriptPath: "articles.js",
+    },
+    {
+      owner: "mabualsaud",
+      name: "Final-Assignment-Web-Technologies-",
+      scriptPath: "js/articles.js",
+    },
+  ];
 
   const allowedAdmin = "mabualsaud";
   const tokenStorageKey = "articles-github-token";
   const apiRoot = "https://api.github.com";
-  const scriptPath = "js/articles.js";
   const galleryKeys = {
     leadership: "leadership",
     "digital-transformation": '"digital-transformation"',
@@ -25,7 +37,7 @@
   };
 
   let token = sessionStorage.getItem(tokenStorageKey) || "";
-  let defaultBranch = "main";
+  const defaultBranches = new Map();
 
   const panel = document.createElement("section");
   panel.className = "articles-admin-panel";
@@ -38,6 +50,7 @@
         placeholder="GitHub fine-grained token" aria-label="GitHub access token">
       <button class="admin-login-button" type="button">دخول الإدارة</button>
     </div>
+    <button class="admin-login-button admin-sync-button" type="button" hidden>مزامنة الصور السابقة بين المواقع الثلاثة</button>
     <div class="admin-status" role="status" aria-live="polite"></div>
   `;
 
@@ -46,6 +59,7 @@
 
   const tokenInput = panel.querySelector(".admin-token-input");
   const loginButton = panel.querySelector(".admin-login-button");
+  const syncButton = panel.querySelector(".admin-sync-button");
   const status = panel.querySelector(".admin-status");
   tokenInput.value = token;
 
@@ -120,6 +134,75 @@
     return source.replace(arrayStart, `${match[1]}${entry}`);
   };
 
+  const galleryEntries = (source, folder) => {
+    const key = galleryKeys[folder];
+    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = source.match(new RegExp(`^\\s*${escapedKey}\\s*:\\s*\\[([\\s\\S]*?)\\]`, "m"));
+    if (!match) throw new Error(`Missing gallery: ${folder}`);
+    return new Set([...match[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((entry) => JSON.parse(entry[0])));
+  };
+
+  const synchronizeImages = async () => {
+    const buttons = [syncButton, ...document.querySelectorAll(".category-upload-button")];
+    buttons.forEach((button) => { button.disabled = true; });
+    setStatus("جارٍ فحص الصور السابقة في المواقع الثلاثة…");
+    try {
+      const sites = await Promise.all(repositories.map(async (repository) => {
+        const root = `/repos/${repository.owner}/${repository.name}`;
+        const branch = defaultBranches.get(repository.name);
+        const ref = encodeURIComponent(branch);
+        const [tree, script] = await Promise.all([
+          githubRequest(`${root}/git/trees/${ref}?recursive=1`),
+          githubRequest(`${root}/contents/${repository.scriptPath}?ref=${ref}`),
+        ]);
+        if (tree.truncated) throw new Error("Could not read the complete repository tree");
+        const source = base64ToText(script.content);
+        const entries = new Map(Object.keys(galleryKeys).map((folder) => [folder, galleryEntries(source, folder)]));
+        return { repository, root, branch, script, source, entries, files: new Map(tree.tree.map((file) => [file.path, file])) };
+      }));
+      const uploads = new Map();
+      for (const site of sites) {
+        for (const [path, file] of site.files) {
+          const match = path.match(/^articles\/([^/]+)\/([^/]+\.(?:png|jpe?g|webp|gif|avif))$/i);
+          if (match && galleryKeys[match[1]] && file.type === "blob" &&
+              (/^\d{13}-/.test(match[2]) || site.entries.get(match[1]).has(match[2]))) {
+            uploads.set(path, { site, file, folder: match[1], filename: match[2] });
+          }
+        }
+      }
+      for (const [path, upload] of uploads) {
+        setStatus(`جارٍ مزامنة ${upload.filename}…`);
+        for (const site of sites) {
+          if (!site.files.has(path)) {
+            const blob = await githubRequest(`${upload.site.root}/git/blobs/${upload.file.sha}`);
+            await githubRequest(`${site.root}/contents/${path.split("/").map(encodeURIComponent).join("/")}`, {
+              method: "PUT",
+              body: JSON.stringify({ message: `Sync publication ${upload.filename}`, content: blob.content.replace(/\s/g, ""), branch: site.branch }),
+            });
+          }
+          if (!site.entries.get(upload.folder).has(upload.filename)) {
+            site.source = addImageToGalleryScript(site.source, upload.folder, upload.filename);
+            site.entries.get(upload.folder).add(upload.filename);
+          }
+        }
+      }
+      for (const site of sites) {
+        if (site.source === base64ToText(site.script.content)) continue;
+        await githubRequest(`${site.root}/contents/${site.repository.scriptPath}`, {
+          method: "PUT",
+          body: JSON.stringify({ message: "Synchronize publication gallery", content: textToBase64(site.source), sha: site.script.sha, branch: site.branch }),
+        });
+      }
+      setStatus(`تمت مزامنة ${uploads.size} صورة مرفوعة سابقًا. انتظري نشر تحديث GitHub Pages.`);
+    } catch (error) {
+      setStatus(`تعذرت المزامنة: ${error.message}. يمكنك إعادة المحاولة.`, true);
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  };
+
+  syncButton.addEventListener("click", synchronizeImages);
+
   const uploadImage = async (folder, file, button) => {
     if (!file.type.startsWith("image/")) {
       setStatus("اختاري ملف صورة صالحًا.", true);
@@ -138,6 +221,9 @@
 
     try {
       const imageBytes = new Uint8Array(await file.arrayBuffer());
+      for (const repository of repositories) {
+        const defaultBranch = defaultBranches.get(repository.name) || "main";
+        const scriptPath = repository.scriptPath;
       await githubRequest(`/repos/${repository.owner}/${repository.name}/contents/${imagePath}`, {
         method: "PUT",
         body: JSON.stringify({
@@ -166,6 +252,7 @@
           branch: defaultBranch,
         }),
       });
+      }
 
       setStatus("تم النشر بنجاح. قد يحتاج GitHub Pages دقيقة أو دقيقتين لإظهار الصورة.");
     } catch (error) {
@@ -214,20 +301,25 @@
     setStatus("جارٍ التحقق من الحساب…");
 
     try {
-      const [user, repo] = await Promise.all([
+      const [user, ...repositoryDetails] = await Promise.all([
         githubRequest("/user"),
-        githubRequest(`/repos/${repository.owner}/${repository.name}`),
+        ...repositories.map((repository) =>
+          githubRequest(`/repos/${repository.owner}/${repository.name}`),
+        ),
       ]);
 
       if (user.login.toLowerCase() !== allowedAdmin.toLowerCase()) {
         throw new Error("هذا الحساب غير مصرح له بإدارة المقالات");
       }
 
-      defaultBranch = repo.default_branch || "main";
+      repositoryDetails.forEach((repo, index) => {
+        defaultBranches.set(repositories[index].name, repo.default_branch || "main");
+      });
       sessionStorage.setItem(tokenStorageKey, token);
       panel.querySelector(".admin-login-row").hidden = true;
       setStatus(`تم تسجيل الدخول باسم ${user.login}. يمكنك الآن رفع الصور داخل الأقسام.`);
       showUploadTools();
+      syncButton.hidden = false;
     } catch (error) {
       sessionStorage.removeItem(tokenStorageKey);
       setStatus(`تعذر تسجيل الدخول: ${error.message}`, true);

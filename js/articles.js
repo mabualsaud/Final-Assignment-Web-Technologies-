@@ -13,7 +13,18 @@ const publicationImages = {
   // 15-strategic-plan-board-visual.jpg
   // 17-executive-meeting-visual.jpg
   leadership: [
+    "change-mangement.png",
+    "advisory-consultancy.jpg",
+    "aramco-skills.png",
+    "budget-management-2.png",
+    "budget-management.png",
     "18-executive-budget-management.jpg",
+    "digital-chrisma.jpg",
+    "experiences.jpg",
+    "integrity.png",
+    "raci.jpg",
+    "auditing-case-study.png",
+    "cnmt-auditing.png",
     "16-executive-meeting.jpg",
     "14-strategic-plan-board.jpg",
     "13-multitasking-fast-tracking.jpg",
@@ -32,6 +43,9 @@ const publicationImages = {
   ],
 
   "digital-transformation": [
+    "back-end.jpg",
+    "front-end.jpg",
+    "full-stack.png",
     "23-end-medical-ai-hallucinations.jpg",
     "22-ethics-vs-legality-data-security.jpg",
     "21-red-team-attack-simulation.jpg",
@@ -58,6 +72,7 @@ const publicationImages = {
   ],
 
  ai: [
+  "ai-audit.jpg",
   "30-ai-medical-safety-governance-visual.jpg",
   "29-ai-medical-safety-governance.jpg",
   "26-ai-hallucination-control.jpg",
@@ -105,6 +120,7 @@ const publicationImages = {
   ],
 
   "nuclear-medicine": [
+    "nm-multidisplinities.png",
     "28-radiology-capital-asset-transfer.jpg",
     "27-verbal-vs-email-handover.jpg",
     "26-rapid-response-vs-code-blue.jpg",
@@ -158,7 +174,11 @@ document.querySelectorAll("[data-gallery]").forEach((gallery) => {
   }
 
   files.forEach((file, index) => {
-    const imagePath = `../articles/${folder}/${encodeURIComponent(file)}`;
+    const imageFilePath = file.includes("/") ? file : `${folder}/${file}`;
+    const imagePath = `../articles/${imageFilePath
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/")}`;
     const articleCard = document.createElement("button");
     const image = document.createElement("img");
 
@@ -215,3 +235,69 @@ document.addEventListener("keydown", (event) => {
     closeLightbox();
   }
 });
+
+// ======================================================================
+// 4. FLOATING CATEGORY NAVIGATION
+// ======================================================================
+
+const floatingNav = document.getElementById("floating-category-nav");
+const floatingNavToggle = floatingNav?.querySelector(".category-nav-toggle");
+const floatingNavClose = floatingNav?.querySelector(".category-nav-close");
+const floatingNavLinks = [...(floatingNav?.querySelectorAll('a[href^="#"]') || [])];
+
+function setFloatingNav(open) {
+  if (!floatingNav || !floatingNavToggle) return;
+  floatingNav.classList.toggle("is-open", open);
+  floatingNavToggle.setAttribute("aria-expanded", String(open));
+}
+
+floatingNavToggle?.addEventListener("click", () => {
+  setFloatingNav(!floatingNav.classList.contains("is-open"));
+});
+
+floatingNavClose?.addEventListener("click", () => {
+  setFloatingNav(false);
+  floatingNavToggle?.focus();
+});
+
+floatingNavLinks.forEach((link) => {
+  link.addEventListener("click", () => setFloatingNav(false));
+});
+
+document.addEventListener("click", (event) => {
+  if (floatingNav?.classList.contains("is-open") && !floatingNav.contains(event.target)) {
+    setFloatingNav(false);
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && floatingNav?.classList.contains("is-open")) {
+    setFloatingNav(false);
+    floatingNavToggle?.focus();
+  }
+});
+
+const observedSections = floatingNavLinks
+  .map((link) => document.querySelector(link.getAttribute("href")))
+  .filter(Boolean);
+
+if (observedSections.length) {
+  const updateActiveSection = () => {
+    const marker = window.innerHeight * 0.38;
+    let current = observedSections[0];
+
+    observedSections.forEach((section) => {
+      if (section.getBoundingClientRect().top <= marker) current = section;
+    });
+
+    floatingNavLinks.forEach((link) => {
+      const active = link.getAttribute("href") === `#${current.id}`;
+      link.classList.toggle("is-active", active);
+      if (active) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
+    });
+  };
+
+  updateActiveSection();
+  window.addEventListener("scroll", updateActiveSection, { passive: true });
+}
